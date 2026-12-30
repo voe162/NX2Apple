@@ -1,0 +1,59 @@
+name: Build empty NX2Apple shell IPA
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/build-empty-shell-ipa.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-empty-shell:
+    name: Build unsigned empty DmShell IPA
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build unsigned DmShell.app template
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v xcodegen >/dev/null || brew install xcodegen
+          python3 tools/engine.py -q sync
+          mkdir -p "$RUNNER_TEMP/shell"
+          python3 tools/build_shell_template.py --out "$RUNNER_TEMP/shell/DmShell.app"
+          test -x "$RUNNER_TEMP/shell/DmShell.app/DmShell"
+          test ! -e "$RUNNER_TEMP/shell/DmShell.app/Frameworks"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$RUNNER_TEMP/shell/DmShell.app/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$RUNNER_TEMP/shell/DmShell.app/Info.plist"
+          du -sh "$RUNNER_TEMP/shell/DmShell.app"
+
+      - name: Package unsigned IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/package" "$RUNNER_TEMP/NX2Apple-empty-shell.ipa"
+          mkdir -p "$RUNNER_TEMP/package/Payload"
+          cp -R "$RUNNER_TEMP/shell/DmShell.app" "$RUNNER_TEMP/package/Payload/"
+          (cd "$RUNNER_TEMP/package" && zip -qry "$RUNNER_TEMP/NX2Apple-empty-shell.ipa" Payload)
+          unzip -l "$RUNNER_TEMP/NX2Apple-empty-shell.ipa" | head -40
+          if unzip -l "$RUNNER_TEMP/NX2Apple-empty-shell.ipa" | grep -Eq 'DmGame|\.nsp|\.xci|prod\.keys'; then
+            echo 'Unexpected game content found in IPA' >&2
+            exit 1
+          fi
+          shasum -a 256 "$RUNNER_TEMP/NX2Apple-empty-shell.ipa" | tee "$RUNNER_TEMP/NX2Apple-empty-shell.ipa.sha256"
+          ls -lh "$RUNNER_TEMP/NX2Apple-empty-shell.ipa"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: NX2Apple-empty-shell-ipa
+          path: |
+            ${{ runner.temp }}/NX2Apple-empty-shell.ipa
+            ${{ runner.temp }}/NX2Apple-empty-shell.ipa.sha256
+          if-no-files-found: error
